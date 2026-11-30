@@ -971,7 +971,7 @@ body.snapshot-mode #snap-bar {
           </div>
         </div>
           <label><input type="checkbox" id="lyr-snow" /> Χιόνι / παγετός (12ώ)</label>
-          <div class="layer-hint" data-for="lyr-snow"><b>Τι είναι:</b> Πρόγνωση χιονόπτωσης (cm) και θερμοκρασίας για 12 ώρες σε ορεινά και πεδινά σημεία του νομού. Πηγή: Open-Meteo. Κλικ σε σημείο για πίνακα ωριαίων τιμών.</div>
+          <div class="layer-hint" data-for="lyr-snow"><b>Τι είναι:</b> Πρόγνωση χιονόπτωσης (cm), χιονοκάλυψης (πάχος χιονιού στο έδαφος) και θερμοκρασίας για 12 ώρες σε ορεινά και πεδινά σημεία του νομού. Πηγή: Open-Meteo. Κλικ σε σημείο για πίνακα ωριαίων τιμών.</div>
           <div id="snow-controls" style="display:none;margin:6px 0 10px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2)">
           <div style="font-size:0.82rem;font-weight:600;color:var(--accent);margin-bottom:6px">❄️ Χιόνι / παγετός — επόμενες 12 ώρες</div>
           <p style="font-size:0.68rem;color:var(--muted);margin:0 0 8px;line-height:1.35">Φορτώνει <b>μόνο</b> όταν ενεργοποιείς το επίπεδο · σημεία ορεινά + πεδινά · 1 αίτημα · cache 12 λεπτά.</p>
@@ -999,6 +999,12 @@ body.snapshot-mode #snap-bar {
             <span><i class="swatch" style="background:#0ea5e9"></i> 2–4</span>
             <span><i class="swatch" style="background:#6366f1"></i> ≥4</span>
             <span><i class="swatch" style="background:#94a3b8"></i> ❄️ παγετός ≤0°C</span>
+            <span style="width:100%;font-size:0.68rem;color:var(--muted);margin-top:4px">⛄ Χιονοκάλυψη — χρωματισμένη επιφάνεια στον χάρτη (εκτίμηση παρεμβολής, cm):</span>
+            <span><i class="swatch" style="background:#bae6fd"></i> &lt;2</span>
+            <span><i class="swatch" style="background:#7dd3fc"></i> 2–10</span>
+            <span><i class="swatch" style="background:#38bdf8"></i> 10–30</span>
+            <span><i class="swatch" style="background:#6366f1"></i> 30–60</span>
+            <span><i class="swatch" style="background:#a855f7"></i> ≥60</span>
           </div>
         </div>
           <label><input type="checkbox" id="lyr-eq" /> Σεισμοί + χώροι συγκέντρωσης</label>
@@ -3223,6 +3229,7 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
       }
 
       const drawnWx = [];
+      const rainPts = [];
       for (let i = 0; i < TRIKALA_WX.length; i++) {
         const p = TRIKALA_WX[i];
         const d = perPoint ? (results[i] || results[0]) : results[0];
@@ -3277,7 +3284,8 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
           .addTo(layers.weather);
 
         const precipNow = Number(cur.precipitation) || 0;
-        const wet = precipNow >= 0.05;
+        rainPts.push({ lat: p.lat, lon: p.lon, v: precipNow });
+        const wet = precipNow >= 0.05 && !perPoint;
         // Τετράγωνο μόνο όπου βρέχει — χωρίς γκρι κελιά όταν είναι στεγνά
         if (wet) {
           const col = precipNow >= 3 ? '#1d4ed8' : precipNow >= 1 ? '#0284c7' : precipNow >= 0.3 ? '#0ea5e9' : '#38bdf8';
@@ -3290,6 +3298,14 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
             'Επόμενες 6ώρες: <b>' + rainNext.toFixed(1) + ' mm</b>'
           ).addTo(layers.weather);
         }
+      }
+      if (perPoint && rainPts.length) {
+        try {
+          drawInterpSurface(layers.weather, rainPts, function (mm) {
+            if (mm < 0.05) return null;
+            return precipFill(mm);
+          }, 14, 3);
+        } catch (e) { console.warn('live rain surface', e); }
       }
       // ΕΑΑ MeteoScope stations (Ν. Τρικάλων) – after Open-Meteo markers so clearLayers does not wipe them
       try { await loadMeteoScopeTrikala(); } catch (e) { console.warn(e); }
@@ -3402,18 +3418,12 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
       layers.wxfc.clearLayers();
       const isSum = wxfcMode === 'sum12';
 
-      // 1) Τετράγωνα βροχής (μόνο όπου υπάρχει υετός)
-      wxfcData.points.forEach(pt => {
-        const precipHour = pt.precip[wxfcHour] != null ? pt.precip[wxfcHour] : 0;
-        const sum12 = pt.sum12 != null ? pt.sum12 : 0;
-        const precip = isSum ? sum12 : precipHour;
-        const fill = isSum ? precipFillSum(precip) : precipFill(precip);
-        if (!fill) return;
-        const half = pt.half != null ? pt.half : 0.10;
-        L.rectangle([[pt.lat - half, pt.lon - half], [pt.lat + half, pt.lon + half]], {
-          color: fill.c, weight: 1, fillColor: fill.c, fillOpacity: fill.o, interactive: true
-        }).bindPopup(wxfcPointPopup(pt, hourLabel)).addTo(layers.wxfc);
-      });
+      // 1) Επιφάνεια βροχής (παρεμβολή, κομμένη στα όρια νομού)
+      try {
+        drawInterpSurface(layers.wxfc, wxfcData.points.map(function (pt) {
+          return { lat: pt.lat, lon: pt.lon, v: isSum ? (pt.sum12 || 0) : (pt.precip[wxfcHour] || 0) };
+        }), isSum ? precipFillSum : precipFill, 14, 3);
+      } catch (e) { console.warn('wxfc surface', e); }
 
       // 2) Ετικέτες περιοχών (όπως Live Καιρός) — πάντα ορατές, κλικ = δεδομένα
       wxfcData.points.forEach(pt => {
@@ -3649,6 +3659,100 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
       return { c: '#6366f1', o: 0.90 };
     }
 
+    function snowDepthFmt(cm) {
+      if (cm == null || isNaN(cm) || cm < 0.5) return null;
+      return cm < 10 ? cm.toFixed(1) : String(Math.round(cm));
+    }
+    function snowDepthColor(cm) {
+      if (cm < 2) return '#bae6fd';
+      if (cm < 10) return '#7dd3fc';
+      if (cm < 30) return '#38bdf8';
+      if (cm < 60) return '#6366f1';
+      return '#a855f7';
+    }
+
+    // ---- Χιονοκάλυψη ως επιφάνεια στον χάρτη (IDW από τα σημεία, κομμένη στα όρια νομού) ----
+    let snowCellMask = null;
+    function pipRing(lat, lon, ring) {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+        if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+      }
+      return inside;
+    }
+    function pipGeom(lat, lon, g) {
+      if (!g) return false;
+      if (g.type === 'FeatureCollection') return g.features.some(function (f) { return pipGeom(lat, lon, f.geometry); });
+      if (g.type === 'Feature') return pipGeom(lat, lon, g.geometry);
+      if (g.type === 'GeometryCollection') return g.geometries.some(function (x) { return pipGeom(lat, lon, x); });
+      const polys = g.type === 'Polygon' ? [g.coordinates] : (g.type === 'MultiPolygon' ? g.coordinates : []);
+      return polys.some(function (poly) {
+        if (!pipRing(lat, lon, poly[0])) return false;
+        for (let k = 1; k < poly.length; k++) if (pipRing(lat, lon, poly[k])) return false;
+        return true;
+      });
+    }
+    function getSnowCellMask() {
+      if (snowCellMask) return snowCellMask;
+      const STEP_LAT = 0.016, STEP_LON = 0.02;
+      const cells = [];
+      for (let la = 39.34; la < 39.92; la += STEP_LAT) {
+        for (let lo = 21.10; lo < 22.24; lo += STEP_LON) {
+          const clat = la + STEP_LAT / 2, clon = lo + STEP_LON / 2;
+          let ok = true;
+          try { ok = pipGeom(clat, clon, TRIKALA_BOUNDARY); } catch (e) { ok = true; }
+          if (ok) cells.push({ la: la, lo: lo, clat: clat, clon: clon, sl: STEP_LAT, so: STEP_LON });
+        }
+      }
+      snowCellMask = cells;
+      return cells;
+    }
+    function drawSnowCover(h) {
+      const pts = snowData.points.filter(function (p) { return p.depth; });
+      if (!pts.length) return;
+      const cells = getSnowCellMask();
+      cells.forEach(function (c) {
+        let wsum = 0, vsum = 0, nearest = 1e9;
+        for (let i = 0; i < pts.length; i++) {
+          const dx = (c.clat - pts[i].lat) * 111, dy = (c.clon - pts[i].lon) * 85.5;
+          const d2 = dx * dx + dy * dy + 0.5;
+          if (d2 < nearest) nearest = d2;
+          const w = 1 / (d2 * d2);
+          wsum += w; vsum += w * (pts[i].depth[h] || 0);
+        }
+        const v = vsum / wsum;
+        if (v < 0.5 || nearest > 22 * 22) return;
+        L.rectangle([[c.la, c.lo], [c.la + c.sl, c.lo + c.so]], {
+          stroke: false, fillColor: snowDepthColor(v), fillOpacity: v < 2 ? 0.35 : (v < 10 ? 0.5 : 0.62),
+          interactive: false
+        }).addTo(layers.snow);
+      });
+    }
+
+    // Γενική επιφάνεια παρεμβολής (IDW) κομμένη στα όρια νομού — για βροχή
+    function drawInterpSurface(group, pts, fillFn, maxKm, power) {
+      if (!pts.length) return;
+      const cells = getSnowCellMask();
+      const lim2 = maxKm * maxKm, pw = power || 3;
+      cells.forEach(function (c) {
+        let wsum = 0, vsum = 0, nearest = 1e9;
+        for (let i = 0; i < pts.length; i++) {
+          const dx = (c.clat - pts[i].lat) * 111, dy = (c.clon - pts[i].lon) * 85.5;
+          const d2 = dx * dx + dy * dy + 0.5;
+          if (d2 < nearest) nearest = d2;
+          const w = 1 / Math.pow(d2, pw / 2);
+          wsum += w; vsum += w * pts[i].v;
+        }
+        if (nearest > lim2) return;
+        const f = fillFn(vsum / wsum);
+        if (!f) return;
+        L.rectangle([[c.la, c.lo], [c.la + c.sl, c.lo + c.so]], {
+          stroke: false, fillColor: f.c, fillOpacity: Math.min(f.o, 0.7), interactive: false
+        }).addTo(group);
+      });
+    }
+
     function snowPointPopup(pt, hourLabel) {
       const isSum = snowMode === 'sum12';
       const snowH = pt.snow[snowHour] != null ? pt.snow[snowHour] : 0;
@@ -3664,7 +3768,8 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
         const wet = sn >= 0.1 ? 'color:#38bdf8' : '';
         rows += '<tr style="' + hi + '"><td style="padding:2px 4px">' + ts + '</td>' +
           '<td style="padding:2px 4px;text-align:right' + (frost ? ';color:#7dd3fc' : '') + '">' + tp + (frost ? ' ❄️' : '') + '</td>' +
-          '<td style="padding:2px 4px;text-align:right;' + wet + '">' + sn.toFixed(1) + '</td></tr>';
+          '<td style="padding:2px 4px;text-align:right;' + wet + '">' + sn.toFixed(1) + '</td>' +
+          '<td style="padding:2px 4px;text-align:right;color:#c4b5fd">' + (snowDepthFmt(pt.depth && pt.depth[i]) || '0') + '</td></tr>';
       }
       return '<div style="min-width:210px;max-width:280px">' +
         '<b>❄️ ' + pt.name + '</b><br>' +
@@ -3673,13 +3778,15 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
         (isSum
           ? ('Σύνολο 12ώρου: <b>' + sum12.toFixed(1) + ' cm</b><br>')
           : ('Επιλεγμένη ώρα <b>' + hourLabel + '</b>: <b>' + snowH.toFixed(2) + ' cm</b><br>Σύνολο 12ώρου: <b>' + sum12.toFixed(1) + ' cm</b><br>')) +
+        '⛄ Χιονοκάλυψη (πάχος στο έδαφος): <b>' + (snowDepthFmt(pt.depth && pt.depth[snowHour]) ? snowDepthFmt(pt.depth[snowHour]) + ' cm' : 'καθόλου') + '</b><br>' +
         (temp != null ? ('Θερμοκρασία: <b>' + Number(temp).toFixed(0) + '°C</b>' + (temp <= 0 ? ' ❄️ παγετός' : '')) : '') +
         '</div>' +
         '<div class="popup-section" style="max-height:180px;overflow-y:auto">' +
         '<table style="width:100%;font-size:0.75rem;border-collapse:collapse">' +
         '<thead><tr style="color:#94a3b8"><th style="text-align:left;padding:2px 4px">Ώρα</th>' +
         '<th style="text-align:right;padding:2px 4px">°C</th>' +
-        '<th style="text-align:right;padding:2px 4px">cm</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+        '<th style="text-align:right;padding:2px 4px">cm</th>' +
+        '<th style="text-align:right;padding:2px 4px" title="Χιονοκάλυψη (πάχος χιονιού στο έδαφος)">⛄ κάλ.</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
     }
 
     function renderSnowHour(h) {
@@ -3695,6 +3802,7 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
       const hourLabel = tstr ? String(tstr).slice(11, 16) : ('+' + snowHour + 'h');
       if (label) label.textContent = hourLabel || ('+' + snowHour + 'h');
       layers.snow.clearLayers();
+      try { drawSnowCover(snowHour); } catch (e) { console.warn('snow cover', e); }
       const isSum = snowMode === 'sum12';
       snowData.points.forEach(function (pt) {
         const snowH = pt.snow[snowHour] != null ? pt.snow[snowHour] : 0;
@@ -3710,13 +3818,16 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
         } else {
           txt = (snowH >= 0.05 ? snowH.toFixed(1) + ' cm' : (frost ? '❄️ ' + (temp != null ? temp.toFixed(0) + '°' : '') : (temp != null ? temp.toFixed(0) + '°' : '—')));
         }
+        const depthCm = pt.depth ? pt.depth[snowHour] : null;
+        const dTxt = snowDepthFmt(depthCm);
         const icon = L.divIcon({
           className: '',
           html: '<div style="display:flex;flex-direction:column;align-items:center">' +
             '<div style="background:' + bg + ';border:2px solid ' + border + ';border-radius:8px;padding:2px 7px;font-size:11px;color:#0f172a;font-weight:700;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4)">' +
             (val >= 0.2 || frost ? '❄️ ' : '') + txt + '</div>' +
+            (dTxt ? '<div style="margin-top:2px;background:' + snowDepthColor(depthCm) + ';color:#0f172a;border:1.5px solid #fff;border-radius:6px;padding:0 6px;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.4)">⛄ ' + dTxt + ' cm</div>' : '') +
             '<div style="font-size:9px;color:#e2e8f0;background:rgba(15,23,42,.8);border-radius:4px;padding:0 4px;margin-top:2px;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + pt.name + '</div></div>',
-          iconSize: [100, 44], iconAnchor: [50, 22]
+          iconSize: [100, 60], iconAnchor: [50, 30]
         });
         L.marker([pt.lat, pt.lon], { icon: icon, zIndexOffset: 1800 })
           .bindPopup(snowPointPopup(pt, hourLabel), { maxWidth: 300 })
@@ -3724,13 +3835,15 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
       });
       const st = document.getElementById('snow-status');
       if (st) {
-        let maxV = 0;
+        let maxV = 0, maxD = 0;
         snowData.points.forEach(function (p) {
           const v = isSum ? p.sum12 : (p.snow[snowHour] || 0);
           if (v > maxV) maxV = v;
+          const dd = p.depth ? (p.depth[snowHour] || 0) : 0;
+          if (dd > maxD) maxD = dd;
         });
         st.innerHTML = (isSum ? 'Σύνολο 12ώρου' : ('Πρόγνωση <b>+' + snowHour + 'h</b>')) +
-          ' · ' + snowData.points.length + ' σημεία · max ' + maxV.toFixed(1) + ' cm · ' +
+          ' · ' + snowData.points.length + ' σημεία · max ' + maxV.toFixed(1) + ' cm · ⛄ χιονοκάλυψη max ' + maxD.toFixed(0) + ' cm · ' +
           (snowData.source || 'Open-Meteo') +
           '<br><span style="color:var(--accent)">Κλικ σε περιοχή για πίνακα 12ώρου</span>';
       }
@@ -3745,12 +3858,12 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
         const lons = grid.map(function (p) { return p.lon; }).join(',');
         const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lats +
           '&longitude=' + lons +
-          '&hourly=snowfall,temperature_2m,weather_code' +
+          '&hourly=snowfall,snow_depth,temperature_2m,weather_code' +
           '&forecast_hours=12&past_hours=0&timezone=Europe%2FAthens';
         let allResults = [];
         let source = 'Open-Meteo';
         try {
-          const out = await omFetch(url, 'snow-light-v1');
+          const out = await omFetch(url, 'snow-light-v2');
           const batch = out.data;
           const results = Array.isArray(batch) ? batch : [batch];
           for (let i = 0; i < grid.length; i++) allResults.push(results[i] || results[0]);
@@ -3761,9 +3874,9 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
           const sub = grid.slice(0, 4);
           const url2 = 'https://api.open-meteo.com/v1/forecast?latitude=' + sub.map(function (p) { return p.lat; }).join(',') +
             '&longitude=' + sub.map(function (p) { return p.lon; }).join(',') +
-            '&hourly=snowfall,temperature_2m,weather_code' +
+            '&hourly=snowfall,snow_depth,temperature_2m,weather_code' +
             '&forecast_hours=12&past_hours=0&timezone=Europe%2FAthens';
-          const out2 = await omFetch(url2, 'snow-key4-v1');
+          const out2 = await omFetch(url2, 'snow-key4-v2');
           const arr = Array.isArray(out2.data) ? out2.data : [out2.data];
           source = out2.fromCache ? 'Open-Meteo 4 σημείων (cache)' : 'Open-Meteo 4 σημείων';
           for (let i = 0; i < grid.length; i++) {
@@ -3788,9 +3901,11 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
           const sum12 = snowArr.reduce(function (a, b) { return a + (b || 0); }, 0);
           const tempArr = (d.hourly.temperature_2m || []).slice(0, 12).map(Number);
           while (tempArr.length < 12) tempArr.push(null);
+          const depthArr = (d.hourly.snow_depth || []).slice(0, 12).map(function (v) { return v == null ? 0 : Number(v) * 100; });
+          while (depthArr.length < 12) depthArr.push(depthArr.length ? depthArr[depthArr.length - 1] : 0);
           points.push({
             name: p.name, lat: p.lat, lon: p.lon,
-            snow: snowArr, sum12: sum12, temp: tempArr
+            snow: snowArr, sum12: sum12, temp: tempArr, depth: depthArr
           });
         }
         if (!points.length) throw new Error('Δεν υπάρχουν δεδομένα χιονιού');
@@ -3857,8 +3972,8 @@ const MAJOR_HISTFLOODS_TRIKALA = [{"name": "Μεγάλη πλημμύρα Τρι
       const refreshBtn = document.getElementById('snow-refresh');
       if (refreshBtn) {
         refreshBtn.addEventListener('click', function () {
-          try { sessionStorage.removeItem('om:snow-light-v1'); } catch (e) {}
-          try { delete omMemCache['snow-light-v1']; } catch (e) {}
+          try { sessionStorage.removeItem('om:snow-light-v2'); } catch (e) {}
+          try { delete omMemCache['snow-light-v2']; } catch (e) {}
           loadSnowForecast12h();
         });
       }
